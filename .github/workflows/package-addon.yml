@@ -30,8 +30,8 @@ jobs:
         addon_name=$(ls *.toc)
         addon_name=$(basename $addon_name .toc)
         tag_name=${addon_name}-${{github.event.inputs.version}}
-        echo "::set-output name=addon_name::${addon_name}"
-        echo "::set-output name=tag_name::${tag_name}"
+        echo "name=addon_name::${addon_name}"  >> $GITHUB_OUTPUT
+        echo "name=tag_name::${tag_name}"  >> $GITHUB_OUTPUT
 
     - name: Make folder for zips
       run: |

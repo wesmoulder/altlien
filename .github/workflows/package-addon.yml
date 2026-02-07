@@ -1,5 +1,5 @@
 name: Package World of Warcraft addon
-run-name: Release ${{github.event.inputs.version}}
+run-name: Release ${{ github.event.inputs.version }}
 
 on:
   workflow_dispatch:
@@ -10,158 +10,67 @@ on:
 
 env:
   CLASSIC_VERSION: 11508
-  BURNING_CRUSADE_VERSION: 20505
-  WRATH_VERSION: 30405
-  CATACLYSM_VERSION: 40402
+  CATA_VERSION: 40402
   PANDARIA_VERSION: 50503
-  RETAIL_VERSION: 12000
+  RETAIL_VERSION: 120000 # Updated for Midnight 12.0
 
 jobs:
   package:
     name: Create zips and tag
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # Required for creating releases
 
     steps:
-    - uses: actions/checkout@v3
+    - name: Checkout code
+      uses: actions/checkout@v4
 
     - name: Get name of addon
       id: init
       run: |
-        addon_name=$(ls *.toc)
-        addon_name=$(basename $addon_name .toc)
-        tag_name=${addon_name}-${{github.event.inputs.version}}
-        echo "name=addon_name::${addon_name}"  >> $GITHUB_OUTPUT
-        echo "name=tag_name::${tag_name}"  >> $GITHUB_OUTPUT
+        # Find the toc file (altlien.toc)
+        toc_file=$(ls *.toc | head -n 1)
+        addon_name=$(basename "$toc_file" .toc)
+        tag_name="${addon_name}-${{ github.event.inputs.version }}"
+        echo "addon_name=${addon_name}" >> $GITHUB_OUTPUT
+        echo "tag_name=${tag_name}" >> $GITHUB_OUTPUT
 
-    - name: Make folder for zips
+    - name: Create Release Packages
       run: |
-        mkdir -p .releases/${{steps.init.outputs.addon_name}}
-        rsync -r --exclude '.*' . .releases/${{steps.init.outputs.addon_name}}
+        mkdir -p .releases
+        
+        # Helper function to create a zip for a specific version
+        create_zip() {
+          local suffix=$1
+          local interface=$2
+          local build_dir=".build_${suffix}"
+          local zip_name="${{ steps.init.outputs.tag_name }}${suffix}.zip"
+          
+          mkdir -p "${build_dir}/${{ steps.init.outputs.addon_name }}"
+          rsync -r --exclude '.*' --exclude '.releases' --exclude '.build*' . "${build_dir}/${{ steps.init.outputs.addon_name }}"
+          
+          # Replace TOC version using sed
+          sed -i "s/Interface: *[0-9, ]\+/Interface: ${interface}/g" "${build_dir}/${{ steps.init.outputs.addon_name }}/${{ steps.init.outputs.addon_name }.toc"
+          
+          cd "${build_dir}"
+          zip -9 -r "../../.releases/${zip_name}" "${{ steps.init.outputs.addon_name }}"
+          cd ../..
+        }
 
-    - name: Create mainline zip
-      run: |
-        cd .releases
-        zip -9 -r ${{steps.init.outputs.tag_name}}.zip ${{steps.init.outputs.addon_name}}
-        cd ..
+        # Create the different flavors
+        create_zip "" ${{ env.RETAIL_VERSION }}
+        create_zip "-Classic" ${{ env.CLASSIC_VERSION }}
+        create_zip "-Cataclysm" ${{ env.CATA_VERSION }}
+        create_zip "-Pandaria" ${{ env.PANDARIA_VERSION }}
 
-    - name: Replace TOC version for Classic
-      run: |
-        sed -i 's/Interface: *[0-9, ]\+/Interface: ${{env.CLASSIC_VERSION}}/g' .releases/${{steps.init.outputs.addon_name}}/${{steps.init.outputs.addon_name}}.toc
-
-    - name: Create Classic zip
-      run: |
-        cd .releases
-        zip -9 -r ${{steps.init.outputs.tag_name}}-Classic.zip ${{steps.init.outputs.addon_name}}
-        cd ..
-
-    - name: Replace TOC version for Burning Crusade
-      run: |
-        sed -i 's/Interface: *[0-9, ]\+/Interface: ${{env.BURNING_CRUSADE_VERSION}}/g' .releases/${{steps.init.outputs.addon_name}}/${{steps.init.outputs.addon_name}}.toc
-
-    - name: Create Burning Crusade zip
-      run: |
-        cd .releases
-        zip -9 -r ${{steps.init.outputs.tag_name}}-BurningCrusade.zip ${{steps.init.outputs.addon_name}}
-        cd ..
-
-    - name: Replace TOC version for Wrath
-      run: |
-        sed -i 's/Interface: *[0-9, ]\+/Interface: ${{env.WRATH_VERSION}}/g' .releases/${{steps.init.outputs.addon_name}}/${{steps.init.outputs.addon_name}}.toc
-
-    - name: Create Wrath zip
-      run: |
-        cd .releases
-        zip -9 -r ${{steps.init.outputs.tag_name}}-Wrath.zip ${{steps.init.outputs.addon_name}}
-        cd ..
-
-    - name: Replace TOC version for Cataclysm
-      run: |
-        sed -i 's/Interface: *[0-9, ]\+/Interface: ${{env.CATACLYSM_VERSION}}/g' .releases/${{steps.init.outputs.addon_name}}/${{steps.init.outputs.addon_name}}.toc
-
-    - name: Create Cataclysm zip
-      run: |
-        cd .releases
-        zip -9 -r ${{steps.init.outputs.tag_name}}-Cataclysm.zip ${{steps.init.outputs.addon_name}}
-        cd ..
-
-    - name: Replace TOC version for Mists of Pandaria
-      run: |
-        sed -i 's/Interface: *[0-9, ]\+/Interface: ${{env.PANDARIA_VERSION}}/g' .releases/${{steps.init.outputs.addon_name}}/${{steps.init.outputs.addon_name}}.toc
-
-    - name: Create Mists of Pandaria zip
-      run: |
-        cd .releases
-        zip -9 -r ${{steps.init.outputs.tag_name}}-Pandaria.zip ${{steps.init.outputs.addon_name}}
-        cd ..
-
-    - name: Tag this version
-      id: create_release
-      uses: actions/create-release@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    - name: Create GitHub Release
+      uses: softprops/action-gh-release@v1
       with:
-        tag_name: ${{steps.init.outputs.tag_name}}
-        release_name: ${{steps.init.outputs.addon_name}} ${{github.event.inputs.version}}
-        body: ${{steps.init.outputs.addon_name}} ${{github.event.inputs.version}}
+        tag_name: ${{ steps.init.outputs.tag_name }}
+        name: ${{ steps.init.outputs.addon_name }} ${{ github.event.inputs.version }}
+        files: .releases/*.zip
+        body: "Automated release of ${{ steps.init.outputs.addon_name }} version ${{ github.event.inputs.version }}"
         draft: false
         prerelease: false
-
-    - name: Add mainline zip to release
-      uses: actions/upload-release-asset@v1
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: .releases/${{steps.init.outputs.tag_name}}.zip
-        asset_name: ${{steps.init.outputs.tag_name}}.zip
-        asset_content_type: application/zip
-
-    - name: Add Classic zip to release
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: .releases/${{steps.init.outputs.tag_name}}-Classic.zip
-        asset_name: ${{steps.init.outputs.tag_name}}-Classic.zip
-        asset_content_type: application/zip
-
-    - name: Add Burning Crusade zip to release
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: .releases/${{steps.init.outputs.tag_name}}-BurningCrusade.zip
-        asset_name: ${{steps.init.outputs.tag_name}}-BurningCrusade.zip
-        asset_content_type: application/zip
-
-    - name: Add Wrath zip to release
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: .releases/${{steps.init.outputs.tag_name}}-Wrath.zip
-        asset_name: ${{steps.init.outputs.tag_name}}-Wrath.zip
-        asset_content_type: application/zip
-
-    - name: Add Cataclysm zip to release
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: .releases/${{steps.init.outputs.tag_name}}-Cataclysm.zip
-        asset_name: ${{steps.init.outputs.tag_name}}-Cataclysm.zip
-        asset_content_type: application/zip
-
-    - name: Add Mists of Pandaria zip to release
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: .releases/${{steps.init.outputs.tag_name}}-Pandaria.zip
-        asset_name: ${{steps.init.outputs.tag_name}}-Pandaria.zip
-        asset_content_type: application/zip
